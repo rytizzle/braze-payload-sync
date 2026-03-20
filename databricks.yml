@@ -1,0 +1,84 @@
+bundle:
+  name: braze-payload-sync
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for all pipeline tables
+  schema:
+    description: Schema (database) for all pipeline tables
+  braze_rest_endpoint:
+    description: Braze REST API endpoint (e.g. https://rest.iad-01.braze.com)
+  braze_integration_id:
+    description: Braze CDI integration ID (from Braze dashboard > Data Settings > CDI)
+  braze_secret_scope:
+    description: Databricks secret scope containing the Braze API key
+  braze_secret_key:
+    description: Key name within the secret scope for the Braze API key
+    default: api-key
+  max_safe_batch:
+    description: Circuit breaker threshold — abort sync if gold exceeds this row count
+    default: 500
+
+resources:
+  pipelines:
+    braze_cdi_pipeline:
+      name: "Braze CDI Partial Payload Pipeline"
+      serverless: true
+      channel: CURRENT
+      continuous: false
+      catalog: ${var.catalog}
+      target: ${var.schema}
+      libraries:
+        - notebook:
+            path: ./src/braze_cdi_pipeline.py
+      configuration:
+        source_table: "${var.catalog}.${var.schema}.tredwood_tbl"
+        watermark_table: "${var.catalog}.${var.schema}.braze_sync_watermark"
+
+  jobs:
+    braze_cdi_sync:
+      name: "Braze CDI Sync"
+      queue:
+        enabled: true
+      tasks:
+        - task_key: dlt_pipeline
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.braze_cdi_pipeline.id}
+            full_refresh: false
+
+        - task_key: braze_sync_trigger
+          depends_on:
+            - task_key: dlt_pipeline
+          notebook_task:
+            notebook_path: ./src/braze_sync_trigger.py
+            base_parameters:
+              braze_rest_endpoint: ${var.braze_rest_endpoint}
+              braze_integration_id: ${var.braze_integration_id}
+              braze_secret_scope: ${var.braze_secret_scope}
+              braze_secret_key: ${var.braze_secret_key}
+              max_safe_batch: ${var.max_safe_batch}
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+          environment_key: default
+
+        - task_key: advance_watermark
+          depends_on:
+            - task_key: braze_sync_trigger
+          notebook_task:
+            notebook_path: ./src/braze_advance_watermark.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+          environment_key: default
+
+      environments:
+        - environment_key: default
+          spec:
+            client: "4  "
+
+targets:
+  dev:
+    default: true
+    mode: development
+  prod:
+    mode: production

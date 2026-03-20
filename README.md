@@ -105,7 +105,6 @@ braze_cdf_events          Streaming Table — checkpointed, raw CDF events
     |
     |---> braze_update_payloads   View — partial payload (only changed fields)
     |---> braze_insert_payloads   View — full payload (new users)
-    |---> braze_delete_payloads   View — null payload (deleted users, preserves external_id)
     v
 braze_cdi_staging          Table — append-only audit log of every payload
     v
@@ -193,8 +192,6 @@ Columns listed in `EXCLUDE_COLS` (in `braze_cdi_pipeline.py`) are always exclude
 For **updates**, the pipeline compares CDF pre-image vs post-image for each user and emits only the fields that changed. A user with 60+ attributes where only `email_subscribe` changed produces a payload of `{"email_subscribe": "opted_in"}` — 1 data point, not 60+.
 
 For **inserts**, all non-null attributes are included in the payload.
-
-For **deletes**, the player's `puuid` is preserved as `external_id` and every attribute is set to `null`. This keeps the Braze profile intact (no data loss of the external ID) while clearing all attribute values. If the player is later re-inserted, the new values overwrite the nulls through the normal gold merge.
 
 The **gold table** merges multiple partial payloads per user since the last Braze sync, keeping only the latest value per field. Net-zero changes (field changed and changed back) are excluded.
 

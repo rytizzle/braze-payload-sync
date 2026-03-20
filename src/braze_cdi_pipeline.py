@@ -17,8 +17,6 @@
 # MAGIC     |
 # MAGIC     |---> braze_update_payloads (View — partial payload, only changed fields)
 # MAGIC     |
-# MAGIC     |---> braze_delete_payloads (View — null payload, preserves puuid, nulls all attributes)
-# MAGIC     |
 # MAGIC     v
 # MAGIC braze_cdi_staging (MV — append-only log of every partial payload)
 # MAGIC     |
@@ -101,16 +99,6 @@ def build_full_map_exprs():
         ])
     return exprs
 
-
-def build_null_map_exprs():
-    """Build create_map args that set every attribute to null (for deletes)."""
-    exprs = []
-    for col_name in BRAZE_ATTRS:
-        exprs.extend([
-            F.lit(col_name),
-            F.lit(None).cast("string")
-        ])
-    return exprs
 
 # COMMAND ----------
 
@@ -197,27 +185,6 @@ def braze_insert_payloads():
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Layer 2: Silver — Null Payload for Deletes
-
-# COMMAND ----------
-
-@dlt.view(comment="Null payloads for deleted players — puuid preserved, all attributes nulled")
-def braze_delete_payloads():
-    events = dlt.read("braze_cdf_events")
-    deletes = events.filter(F.col("cdf_change_type") == "delete")
-
-    null_map = F.create_map(*build_null_map_exprs())
-
-    return deletes.select(
-        F.col("puuid").alias("external_id"),
-        F.to_json(null_map).alias("payload"),
-        F.col("cdf_commit_timestamp").alias("updated_at"),
-        F.col("cdf_commit_version").alias("cdf_commit_version"),
-    )
-
-# COMMAND ----------
-
-# MAGIC %md
 # MAGIC ## Layer 3: Silver — Braze CDI Staging (Append-Only Audit Log)
 
 # COMMAND ----------
@@ -232,8 +199,7 @@ def braze_delete_payloads():
 def braze_cdi_staging():
     updates = dlt.read("braze_update_payloads")
     inserts = dlt.read("braze_insert_payloads")
-    deletes = dlt.read("braze_delete_payloads")
-    return updates.unionByName(inserts).unionByName(deletes)
+    return updates.unionByName(inserts)
 
 # COMMAND ----------
 

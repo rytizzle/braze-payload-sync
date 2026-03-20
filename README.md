@@ -45,6 +45,7 @@ targets:
     variables:
       catalog: my_catalog
       schema: my_schema
+      source_table: my_catalog.my_schema.player_profiles
       braze_rest_endpoint: https://rest.iad-01.braze.com
       braze_integration_id: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
       braze_secret_scope: my-braze-scope
@@ -104,6 +105,7 @@ braze_cdf_events          Streaming Table — checkpointed, raw CDF events
     |
     |---> braze_update_payloads   View — partial payload (only changed fields)
     |---> braze_insert_payloads   View — full payload (new users)
+    |---> braze_delete_payloads   View — null payload (deleted users, preserves external_id)
     v
 braze_cdi_staging          Table — append-only audit log of every payload
     v
@@ -118,11 +120,7 @@ braze_cdi_gold             Table — merged unsynced payloads per user (Braze re
 ## Prerequisites
 
 1. **Source table** with `delta.enableChangeDataFeed = true` and a `puuid` column as the user key
-2. **Watermark table** — single-row table tracking the last sync timestamp:
-   ```sql
-   CREATE TABLE <catalog>.<schema>.braze_sync_watermark (last_sync_time TIMESTAMP);
-   INSERT INTO <catalog>.<schema>.braze_sync_watermark VALUES (timestamp('1970-01-01'));
-   ```
+2. **Watermark table** — single-row table tracking the last sync timestamp (see Step 2)
 3. **Braze CDI integration** pointing at `<catalog>.<schema>.braze_cdi_gold` via a SQL Warehouse
 4. **Databricks secret scope** containing your Braze REST API key
 
@@ -132,8 +130,9 @@ All settings are parameterized as bundle variables. Override them per-target or 
 
 | Variable | Description | Required | Default |
 |----------|-------------|----------|---------|
-| `catalog` | Unity Catalog catalog | Yes | — |
-| `schema` | Schema for all tables | Yes | — |
+| `catalog` | Unity Catalog catalog for pipeline output tables | Yes | — |
+| `schema` | Schema for pipeline output tables | Yes | — |
+| `source_table` | Fully-qualified source table (e.g. `my_catalog.my_schema.player_profiles`) | Yes | — |
 | `braze_rest_endpoint` | Braze REST API base URL | Yes | — |
 | `braze_integration_id` | CDI integration ID (from Braze dashboard) | Yes | — |
 | `braze_secret_scope` | Databricks secret scope name | Yes | — |
@@ -146,6 +145,7 @@ All settings are parameterized as bundle variables. Override them per-target or 
 databricks bundle deploy -t prod \
   --var="catalog=YOUR_CATALOG" \
   --var="schema=YOUR_SCHEMA" \
+  --var="source_table=YOUR_CATALOG.YOUR_SCHEMA.YOUR_TABLE" \
   --var="braze_rest_endpoint=YOUR_BRAZE_REST_URL" \
   --var="braze_integration_id=YOUR_INTEGRATION_ID" \
   --var="braze_secret_scope=YOUR_SECRET_SCOPE"
@@ -160,6 +160,7 @@ targets:
     variables:
       catalog: my_catalog
       schema: my_schema
+      source_table: my_catalog.my_schema.player_profiles
       braze_rest_endpoint: https://rest.iad-01.braze.com
       braze_integration_id: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
       braze_secret_scope: my-braze-scope
@@ -192,6 +193,8 @@ Columns listed in `EXCLUDE_COLS` (in `braze_cdi_pipeline.py`) are always exclude
 For **updates**, the pipeline compares CDF pre-image vs post-image for each user and emits only the fields that changed. A user with 60+ attributes where only `email_subscribe` changed produces a payload of `{"email_subscribe": "opted_in"}` — 1 data point, not 60+.
 
 For **inserts**, all non-null attributes are included in the payload.
+
+For **deletes**, the player's `puuid` is preserved as `external_id` and every attribute is set to `null`. This keeps the Braze profile intact (no data loss of the external ID) while clearing all attribute values. If the player is later re-inserted, the new values overwrite the nulls through the normal gold merge.
 
 The **gold table** merges multiple partial payloads per user since the last Braze sync, keeping only the latest value per field. Net-zero changes (field changed and changed back) are excluded.
 

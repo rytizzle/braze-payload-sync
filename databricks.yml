@@ -6,6 +6,8 @@ variables:
     description: Unity Catalog catalog for all pipeline tables
   schema:
     description: Schema (database) for all pipeline tables
+  source_table:
+    description: Fully-qualified source table name (e.g. my_catalog.my_schema.player_profiles). Must have CDF enabled and a puuid column.
   braze_rest_endpoint:
     description: Braze REST API endpoint (e.g. https://rest.iad-01.braze.com)
   braze_integration_id:
@@ -32,7 +34,7 @@ resources:
         - notebook:
             path: ./src/braze_cdi_pipeline.py
       configuration:
-        source_table: "${var.catalog}.${var.schema}.tredwood_tbl"
+        source_table: "${var.source_table}"
         watermark_table: "${var.catalog}.${var.schema}.braze_sync_watermark"
 
   jobs:
